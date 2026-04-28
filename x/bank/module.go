@@ -97,7 +97,7 @@ func (AppModuleBasic) RegisterInterfaces(registry codectypes.InterfaceRegistry) 
 type AppModule struct {
 	AppModuleBasic
 
-	keeper        keeper.Keeper
+	keeper        *keeper.BaseKeeper
 	accountKeeper types.AccountKeeper
 }
 
@@ -114,7 +114,7 @@ func (am AppModule) RegisterServices(cfg module.Configurator) {
 }
 
 // NewAppModule creates a new AppModule object
-func NewAppModule(cdc codec.Codec, keeper keeper.Keeper, accountKeeper types.AccountKeeper) AppModule {
+func NewAppModule(cdc codec.Codec, keeper *keeper.BaseKeeper, accountKeeper types.AccountKeeper) AppModule {
 	return AppModule{
 		AppModuleBasic: AppModuleBasic{cdc: cdc, ac: accountKeeper.AddressCodec()},
 		keeper:         keeper,
@@ -159,7 +159,7 @@ func (AppModule) ProposalMsgs(simState module.SimulationState) []simtypes.Weight
 
 // RegisterStoreDecoder registers a decoder for supply module's types
 func (am AppModule) RegisterStoreDecoder(sdr simtypes.StoreDecoderRegistry) {
-	sdr[types.StoreKey] = simtypes.NewStoreDecoderFuncFromCollectionsSchema(am.keeper.(keeper.BaseKeeper).Schema)
+	sdr[types.StoreKey] = simtypes.NewStoreDecoderFuncFromCollectionsSchema(am.keeper.Schema)
 }
 
 // WeightedOperations returns the all the bank module operations with their respective weights.
@@ -192,6 +192,7 @@ func init() {
 		&modulev1.Module{},
 		appmodule.Provide(ProvideModule),
 		appmodule.Invoke(InvokeSetSendRestrictions),
+		appmodule.Invoke(InvokeSetBankHooks),
 	)
 }
 
@@ -209,7 +210,7 @@ type ModuleInputs struct {
 type ModuleOutputs struct {
 	depinject.Out
 
-	BankKeeper keeper.BaseKeeper
+	BankKeeper *keeper.BaseKeeper
 	Module     appmodule.AppModule
 }
 
@@ -243,9 +244,9 @@ func ProvideModule(in ModuleInputs) ModuleOutputs {
 		authority.String(),
 		in.Logger,
 	)
-	m := NewAppModule(in.Cdc, bankKeeper, in.AccountKeeper)
+	m := NewAppModule(in.Cdc, &bankKeeper, in.AccountKeeper)
 
-	return ModuleOutputs{BankKeeper: bankKeeper, Module: m}
+	return ModuleOutputs{BankKeeper: &bankKeeper, Module: m}
 }
 
 func InvokeSetSendRestrictions(
@@ -281,5 +282,29 @@ func InvokeSetSendRestrictions(
 		keeper.AppendSendRestriction(restriction)
 	}
 
+	return nil
+}
+
+func InvokeSetBankHooks(
+	keeper *keeper.BaseKeeper,
+	hooks map[string]types.BankHooksWrapper,
+) error {
+	if keeper == nil || hooks == nil || len(hooks) == 0 {
+		return nil
+	}
+
+	// Default ordering is lexical by module name.
+	// Explicit ordering can be added to the module config if required.
+	modNames := slices.Sorted(maps.Keys(hooks))
+	var multiHooks types.MultiBankHooks
+	for _, modName := range modNames {
+		hook, ok := hooks[modName]
+		if !ok {
+			return fmt.Errorf("can't find bank hooks for module %s", modName)
+		}
+		multiHooks = append(multiHooks, hook)
+	}
+
+	keeper.SetHooks(multiHooks)
 	return nil
 }
