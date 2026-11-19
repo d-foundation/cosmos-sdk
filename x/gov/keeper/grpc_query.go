@@ -263,7 +263,7 @@ func (q queryServer) TallyResult(ctx context.Context, req *v1.QueryTallyResultRe
 	default:
 		// proposal is in voting period
 		var err error
-		_, _, tallyResult, _, err = q.k.Tally(ctx, proposal)
+		_, _, tallyResult, _, _, err = q.k.Tally(ctx, proposal)
 		if err != nil {
 			return nil, err
 		}
